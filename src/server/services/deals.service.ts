@@ -4,9 +4,9 @@ import { prisma } from "@/server/db/client";
 import { notFound, validationError } from "@/server/api/errors";
 import type { PaginationInput } from "@/server/api/pagination";
 import {
-  applyMineScope,
   assertMine,
   canFilterByUser,
+  mineWhere,
   type TeamRecordScope,
 } from "@/server/auth/team-scope";
 import {
@@ -15,6 +15,34 @@ import {
   optionalCuid,
   optionalDate,
 } from "@/lib/validators/common";
+import { syncLeadFromDeal } from "@/server/services/sync.service";
+import {
+  createNotification,
+  notifyAssignment,
+} from "@/server/services/notifications.service";
+
+async function notifyDealClosed(
+  deal: { id: string; title: string; assignedToId: string | null; createdById: string | null },
+  stage: { name: string; isWon: boolean; isLost: boolean },
+  actorId: string,
+) {
+  if (!stage.isWon && !stage.isLost) return;
+  const recipients = new Set(
+    [deal.assignedToId, deal.createdById].filter(
+      (id): id is string => !!id && id !== actorId,
+    ),
+  );
+  for (const userId of recipients) {
+    await createNotification({
+      userId,
+      type: "DEAL_UPDATE",
+      title: `${stage.isWon ? "Deal won" : "Deal lost"}: ${deal.title}`,
+      body: `Moved to ${stage.name}`,
+      link: "/pipeline",
+      metadata: { dealId: deal.id },
+    }).catch(() => undefined);
+  }
+}
 
 const OWNER_KEYS = ["assignedToId", "createdById"] as const;
 
@@ -87,7 +115,15 @@ function buildWhere(
       },
     ];
   }
-  return applyMineScope(where, scope, [...OWNER_KEYS]);
+  if (!scope || scope.seeAll) return where;
+
+  // Visible when the deal, its lead, or its customer belongs to the team.
+  const owner = mineWhere(scope, ["assignedToId", "createdById"]);
+  const andList = Array.isArray(where.AND) ? [...where.AND] : where.AND ? [where.AND] : [];
+  andList.push({
+    OR: [owner, { lead: owner }, { customer: owner }].filter(Boolean) as Prisma.DealWhereInput[],
+  });
+  return { ...where, AND: andList };
 }
 
 export async function listDeals(
@@ -143,7 +179,7 @@ async function assertStageInPipeline(pipelineId: string, stageId: string) {
 export async function createDeal(input: CreateDealInput, userId: string) {
   const stage = await assertStageInPipeline(input.pipelineId, input.stageId);
 
-  return prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
     const deal = await tx.deal.create({
       data: {
         title: input.title,
@@ -176,6 +212,15 @@ export async function createDeal(input: CreateDealInput, userId: string) {
 
     return deal;
   });
+
+  void notifyAssignment({
+    assigneeId: created.assignedToId,
+    actorId: userId,
+    entity: "deal",
+    name: created.title,
+    link: "/pipeline",
+  });
+  return created;
 }
 
 export async function updateDeal(
@@ -198,18 +243,20 @@ export async function updateDeal(
   const pipelineId = input.pipelineId ?? existing.pipelineId;
   const stageId = input.stageId ?? existing.stageId;
   const stage = await assertStageInPipeline(pipelineId, stageId);
+  const stageChanged = !!input.stageId && input.stageId !== existing.stageId;
 
-  return prisma.$transaction(async (tx) => {
-    if (input.stageId && input.stageId !== existing.stageId) {
+  const updated = await prisma.$transaction(async (tx) => {
+    if (stageChanged) {
       await tx.dealStageHistory.create({
         data: {
           dealId: id,
           fromStageId: existing.stageId,
-          toStageId: input.stageId,
+          toStageId: input.stageId!,
           changedById: userId,
           note: "Stage changed via update",
         },
       });
+      await syncLeadFromDeal(tx, { leadId: input.leadId ?? existing.leadId }, stage, userId);
     }
 
     return tx.deal.update({
@@ -232,6 +279,17 @@ export async function updateDeal(
       include: dealInclude,
     });
   });
+
+  if (stageChanged) void notifyDealClosed(updated, stage, userId);
+  void notifyAssignment({
+    assigneeId: updated.assignedToId,
+    previousAssigneeId: existing.assignedToId,
+    actorId: userId,
+    entity: "deal",
+    name: updated.title,
+    link: "/pipeline",
+  });
+  return updated;
 }
 
 export async function moveDeal(
@@ -253,8 +311,10 @@ export async function moveDeal(
 
   const stage = await assertStageInPipeline(existing.pipelineId, input.stageId);
 
-  return prisma.$transaction(async (tx) => {
-    if (input.stageId !== existing.stageId) {
+  const stageChanged = input.stageId !== existing.stageId;
+
+  const moved = await prisma.$transaction(async (tx) => {
+    if (stageChanged) {
       await tx.dealStageHistory.create({
         data: {
           dealId: id,
@@ -264,6 +324,7 @@ export async function moveDeal(
           note: input.note ?? undefined,
         },
       });
+      await syncLeadFromDeal(tx, existing, stage, userId);
     }
 
     return tx.deal.update({
@@ -281,6 +342,9 @@ export async function moveDeal(
       include: dealInclude,
     });
   });
+
+  if (stageChanged) void notifyDealClosed(moved, stage, userId);
+  return moved;
 }
 
 export async function deleteDeal(

@@ -22,8 +22,8 @@ export const metadata: Metadata = {
   description:
     "VayuCrm by vayuguard — sales, customers, pipeline, and operations in one place.",
   icons: {
-    icon: [{ url: "/vayuCrm.png", type: "image/png" }],
-    shortcut: "/vayuCrm.png",
+    icon: [{ url: "/favicon.png", type: "image/png" }],
+    shortcut: "/favicon.png",
     apple: "/vayuCrm.png",
   },
 };

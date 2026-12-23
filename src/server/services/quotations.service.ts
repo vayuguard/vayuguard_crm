@@ -8,6 +8,7 @@ import {
   type TeamRecordScope,
 } from "@/server/auth/team-scope";
 import { emailProvider } from "@/server/providers/email";
+import { advanceCustomerDeal } from "@/server/services/sync.service";
 import type {
   CreateQuotationInput,
   EmailQuotationInput,
@@ -149,12 +150,21 @@ export async function createQuotation(
 ) {
   const totals = calcDocumentTotals(input.items, input.discountAmount ?? 0);
   const quoteNumber = await nextQuoteNumber();
+  const syncedDealId = input.customerId
+    ? await advanceCustomerDeal(
+        prisma,
+        input.customerId,
+        "proposal_sent",
+        userId,
+        `Quote ${quoteNumber} created`,
+      )
+    : null;
 
   const quotation = await prisma.quotation.create({
     data: {
       quoteNumber,
       customerId: input.customerId,
-      dealId: input.dealId,
+      dealId: input.dealId ?? syncedDealId,
       status: input.status ?? QuotationStatus.DRAFT,
       subtotal: totals.subtotal,
       taxAmount: totals.taxAmount,

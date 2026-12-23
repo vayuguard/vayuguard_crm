@@ -55,9 +55,28 @@ export const TALK_TYPE_OPTIONS = [
   { value: "NOTE", label: "Other" },
 ] as const;
 
-export const TALK_TYPE_LABELS: Record<string, string> = Object.fromEntries(
-  TALK_TYPE_OPTIONS.map((o) => [o.value, o.label]),
-);
+export const TALK_TYPE_LABELS: Record<string, string> = {
+  ...Object.fromEntries(TALK_TYPE_OPTIONS.map((o) => [o.value, o.label])),
+  PHONE: "Call",
+  SMS: "SMS",
+  MEETING: "Meeting",
+  MEETING_NOTE: "Meeting / visit",
+  TICKET: "Ticket reply",
+};
+
+/** Channels for a logged conversation (stored on Communication.type). */
+export const CHANNEL_OPTIONS = [
+  { value: "PHONE", label: "Call" },
+  { value: "WHATSAPP", label: "WhatsApp" },
+  { value: "EMAIL", label: "Email" },
+  { value: "MEETING_NOTE", label: "Meeting / visit" },
+  { value: "SMS", label: "SMS" },
+] as const;
+
+export const FOLLOW_UP_BY_OPTIONS = [
+  { value: "US", label: "We contact them" },
+  { value: "THEM", label: "They contact us" },
+] as const;
 
 export function talkTypeLabel(type?: string | null) {
   if (!type) return "Note";

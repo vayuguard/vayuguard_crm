@@ -14,6 +14,7 @@ import {
 import {
   calcDocumentTotals,
 } from "@/server/services/quotations.service";
+import { advanceCustomerDeal } from "@/server/services/sync.service";
 import type {
   CreateInvoiceInput,
   CreatePaymentInput,
@@ -230,6 +231,13 @@ export async function createInvoice(input: CreateInvoiceInput, userId: string) {
     },
     include: invoiceInclude,
   });
+  await advanceCustomerDeal(
+    prisma,
+    input.customerId,
+    "won",
+    userId,
+    `Invoice ${invoiceNumber} raised`,
+  ).catch(() => null);
   return invoice;
 }
 

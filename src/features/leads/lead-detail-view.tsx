@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CalendarPlus,
+  MessageSquareText,
   Check,
   ExternalLink,
   Kanban,
@@ -28,6 +29,7 @@ import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { OwnerBadge } from "@/components/shared/owner-badge";
+import { ContactHistoryDialog } from "@/components/shared/contact-followup";
 import {
   NextStepsBar,
   QuickDealDialog,
@@ -127,6 +129,7 @@ export function LeadDetailView({ leadId }: { leadId: string }) {
   const { can, user } = usePermissions();
   const [convertOpen, setConvertOpen] = React.useState(false);
   const [taskOpen, setTaskOpen] = React.useState(false);
+  const [talkOpen, setTalkOpen] = React.useState(false);
   const [dealOpen, setDealOpen] = React.useState(false);
   const [fileName, setFileName] = React.useState("");
   const [fileUrl, setFileUrl] = React.useState("");
@@ -236,7 +239,7 @@ export function LeadDetailView({ leadId }: { leadId: string }) {
         }),
       });
 
-      if (nextAction && can("tasks:write")) {
+      if (nextAction && !dueAt && can("tasks:write")) {
         await apiFetch("/api/tasks", {
           method: "POST",
           body: JSON.stringify({
@@ -251,9 +254,11 @@ export function LeadDetailView({ leadId }: { leadId: string }) {
     },
     onSuccess: () => {
       toast.success(
-        talkNextAction.trim()
-          ? "Talk saved and follow-up task added"
-          : "Talk saved",
+        talkDueAt
+          ? "Talk saved and follow-up scheduled"
+          : talkNextAction.trim()
+            ? "Talk saved and task added"
+            : "Talk saved",
       );
       setTalkNotes("");
       setTalkNextAction("");
@@ -263,6 +268,7 @@ export function LeadDetailView({ leadId }: { leadId: string }) {
         queryKey: ["leads", leadId, "activities"],
       });
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      queryClient.invalidateQueries({ queryKey: ["leads", leadId] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -442,10 +448,14 @@ export function LeadDetailView({ leadId }: { leadId: string }) {
               </SelectContent>
             </Select>
           ) : null}
+          <Button variant="outline" onClick={() => setTalkOpen(true)}>
+            <MessageSquareText className="size-4" />
+            Talks & follow-up
+          </Button>
           {can("tasks:write") ? (
             <Button variant="outline" onClick={() => setTaskOpen(true)}>
               <CalendarPlus className="size-4" />
-              Add follow-up
+              Add task
             </Button>
           ) : null}
           {can("deals:write") ? (
@@ -813,6 +823,13 @@ export function LeadDetailView({ leadId }: { leadId: string }) {
           </Card>
         </div>
       </div>
+
+      <ContactHistoryDialog
+        open={talkOpen}
+        onOpenChange={setTalkOpen}
+        target={{ leadId: lead.id }}
+        name={lead.name}
+      />
 
       <QuickTaskDialog
         open={taskOpen}

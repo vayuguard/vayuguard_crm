@@ -43,6 +43,10 @@ import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { OwnerBadge } from "@/components/shared/owner-badge";
+import {
+  ContactCell,
+  type ContactFields,
+} from "@/components/shared/contact-followup";
 import { leadStatusLabel, priorityLabel } from "@/lib/labels";
 import { canViewAllTeamRecords } from "@/lib/permissions";
 import {
@@ -79,7 +83,7 @@ export type Lead = {
   expectedClosingDate?: string | null;
   tags?: { tag?: { name?: string } | null }[] | null;
   createdAt?: string;
-};
+} & ContactFields;
 
 type SavedView = {
   id: string;
@@ -419,6 +423,13 @@ export function LeadsView() {
       header: "Stage",
       cell: (row) => (
         <Badge variant="secondary">{leadStatusLabel(row.status)}</Badge>
+      ),
+    },
+    {
+      id: "talk",
+      header: "Last talk / Next follow-up",
+      cell: (row) => (
+        <ContactCell target={{ leadId: row.id }} name={row.name} fields={row} />
       ),
     },
     {

@@ -10,7 +10,8 @@ export async function GET(request: NextRequest) {
   try {
     const session = await requireSession();
     const userId = session.user.id;
-    let lastSeen = new Date(0);
+    // Only push what arrives after connect; the bell list loads history itself.
+    let lastSeen = new Date();
     const encoder = new TextEncoder();
 
     const stream = new ReadableStream({

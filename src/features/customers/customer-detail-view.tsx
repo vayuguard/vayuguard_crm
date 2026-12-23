@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CalendarPlus,
+  MessageSquareText,
   FileText,
   Kanban,
   Pencil,
@@ -31,6 +32,7 @@ import {
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { OwnerBadge } from "@/components/shared/owner-badge";
+import { ContactHistoryDialog } from "@/components/shared/contact-followup";
 import {
   NextStepsBar,
   QuickDealDialog,
@@ -168,6 +170,7 @@ export function CustomerDetailView({ customerId }: { customerId: string }) {
   const [editOpen, setEditOpen] = React.useState(false);
   const [contactOpen, setContactOpen] = React.useState(false);
   const [taskOpen, setTaskOpen] = React.useState(false);
+  const [talkOpen, setTalkOpen] = React.useState(false);
   const [dealOpen, setDealOpen] = React.useState(false);
   const [contactName, setContactName] = React.useState("");
   const [contactEmail, setContactEmail] = React.useState("");
@@ -327,10 +330,14 @@ export function CustomerDetailView({ customerId }: { customerId: string }) {
       can("deals:write") ||
       can("contacts:write") ? (
         <NextStepsBar hint="Everything for this customer is on this page.">
+          <Button variant="outline" onClick={() => setTalkOpen(true)}>
+            <MessageSquareText className="size-4" />
+            Talks & follow-up
+          </Button>
           {can("tasks:write") ? (
             <Button variant="outline" onClick={() => setTaskOpen(true)}>
               <CalendarPlus className="size-4" />
-              Add follow-up
+              Add task
             </Button>
           ) : null}
           {can("deals:write") ? (
@@ -356,6 +363,13 @@ export function CustomerDetailView({ customerId }: { customerId: string }) {
           ) : null}
         </NextStepsBar>
       ) : null}
+
+      <ContactHistoryDialog
+        open={talkOpen}
+        onOpenChange={setTalkOpen}
+        target={{ customerId: c.id }}
+        name={c.name}
+      />
 
       <QuickTaskDialog
         open={taskOpen}

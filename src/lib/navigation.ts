@@ -17,7 +17,6 @@ import {
   FolderOpen,
   Settings,
   Shield,
-  MessagesSquare,
   BookOpen,
   Sun,
 } from "lucide-react";
@@ -56,12 +55,6 @@ export const NAV_ITEMS: NavItem[] = [
     icon: CalendarDays,
     group: "daily",
     permission: "tasks:read",
-  },
-  {
-    title: "Messages",
-    href: "/communications",
-    icon: MessagesSquare,
-    group: "daily",
   },
   {
     title: "Contacts",

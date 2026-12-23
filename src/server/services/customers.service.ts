@@ -17,6 +17,8 @@ import {
 } from "@/lib/validators/common";
 import { nextCustomerNumber } from "@/server/services/leads.service";
 import { pickColumn } from "@/server/lib/excel";
+import { ensureDealForCustomer } from "@/server/services/sync.service";
+import { notifyAssignment } from "@/server/services/notifications.service";
 
 const CUSTOMER_OWNER_KEYS = ["assignedToId", "createdById"] as const;
 
@@ -211,15 +213,26 @@ export async function createCustomer(
   userId: string,
 ) {
   const customerNumber = await nextCustomerNumber();
-  const customer = await prisma.customer.create({
-    data: {
-      ...input,
-      customerNumber,
-      billingCountry: input.billingCountry ?? "India",
-      createdById: userId,
-      updatedById: userId,
-    },
-    include: customerInclude,
+  const customer = await prisma.$transaction(async (tx) => {
+    const created = await tx.customer.create({
+      data: {
+        ...input,
+        customerNumber,
+        billingCountry: input.billingCountry ?? "India",
+        createdById: userId,
+        updatedById: userId,
+      },
+      include: customerInclude,
+    });
+    await ensureDealForCustomer(tx, created, userId);
+    return created;
+  });
+  void notifyAssignment({
+    assigneeId: customer.assignedToId,
+    actorId: userId,
+    entity: "customer",
+    name: customer.name,
+    link: `/customers/${customer.id}`,
   });
   return customer;
 }
@@ -246,6 +259,20 @@ export async function updateCustomer(
     data: { ...input, updatedById: userId },
     include: customerInclude,
   });
+  if (input.assignedToId !== undefined && input.assignedToId !== existing.assignedToId) {
+    await prisma.deal.updateMany({
+      where: { customerId: id, deletedAt: null, closedAt: null },
+      data: { assignedToId: input.assignedToId, updatedById: userId },
+    });
+    void notifyAssignment({
+      assigneeId: customer.assignedToId,
+      previousAssigneeId: existing.assignedToId,
+      actorId: userId,
+      entity: "customer",
+      name: customer.name,
+      link: `/customers/${customer.id}`,
+    });
+  }
   return customer;
 }
 

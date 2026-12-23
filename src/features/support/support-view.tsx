@@ -108,6 +108,14 @@ export function SupportView() {
   const [isInternal, setIsInternal] = React.useState(false);
   const [internalNotes, setInternalNotes] = React.useState("");
 
+  React.useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("id");
+    if (id) {
+      setSelectedId(id);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
+
   const query = useQuery({
     queryKey: ["tickets", search],
     queryFn: async () => {

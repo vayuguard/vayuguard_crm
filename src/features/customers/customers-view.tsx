@@ -10,7 +10,6 @@ import { formatDate } from "@/lib/utils";
 import { usePermissions } from "@/hooks/use-permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +23,10 @@ import {
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { OwnerBadge } from "@/components/shared/owner-badge";
+import {
+  ContactCell,
+  type ContactFields,
+} from "@/components/shared/contact-followup";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { BulkExcelActions } from "@/components/shared/bulk-excel-actions";
 import {
@@ -57,7 +60,7 @@ type Customer = {
   notes?: string | null;
   assignedToId?: string | null;
   assignedTo?: { name?: string | null; email?: string | null } | null;
-};
+} & ContactFields;
 
 export function CustomersView() {
   const router = useRouter();
@@ -153,10 +156,11 @@ export function CustomersView() {
       cell: (r) => r.billingCity ?? "—",
     },
     {
-      id: "status",
-      header: "Status",
-      cell: (r) =>
-        r.status ? <Badge variant="secondary">{r.status}</Badge> : "—",
+      id: "talk",
+      header: "Last talk / Next follow-up",
+      cell: (r) => (
+        <ContactCell target={{ customerId: r.id }} name={r.name} fields={r} />
+      ),
     },
     {
       id: "owner",

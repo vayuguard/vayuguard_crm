@@ -2,12 +2,25 @@
 
 import * as React from "react";
 import { SessionProvider } from "next-auth/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/sonner";
 
 function makeQueryClient() {
-  return new QueryClient({
+  const client: QueryClient = new QueryClient({
+    // Modules share data (a lead creates a deal, a talk creates a task, …):
+    // any successful write marks every cached list stale so all screens stay in sync.
+    mutationCache: new MutationCache({
+      onSuccess: () => {
+        void client.invalidateQueries({
+          predicate: (q) => q.queryKey[0] !== "notifications",
+        });
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -16,6 +29,7 @@ function makeQueryClient() {
       },
     },
   });
+  return client;
 }
 
 let browserQueryClient: QueryClient | undefined;

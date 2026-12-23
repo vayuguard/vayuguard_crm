@@ -21,6 +21,14 @@ import type {
   MergeLeadsInput,
   UpdateLeadInput,
 } from "@/lib/validators/lead";
+import {
+  ensureDealForLead,
+  recordLastContact,
+  setFollowUp,
+  syncLeadDeals,
+  TALK_ACTIVITY_TYPES,
+} from "@/server/services/sync.service";
+import { notifyAssignment } from "@/server/services/notifications.service";
 
 const LEAD_OWNER_KEYS = ["assignedToId", "createdById"] as const;
 
@@ -276,7 +284,17 @@ export async function createLead(input: CreateLeadInput, userId: string) {
       },
     });
 
+    await ensureDealForLead(tx, created, userId);
+
     return created;
+  });
+
+  void notifyAssignment({
+    assigneeId: lead.assignedToId,
+    actorId: userId,
+    entity: "lead",
+    name: lead.company ? `${lead.name} (${lead.company})` : lead.name,
+    link: `/leads/${lead.id}`,
   });
 
   return lead;
@@ -345,7 +363,33 @@ export async function updateLead(
       },
     });
 
+    if (data.status && data.status !== existing.status) {
+      await syncLeadDeals(tx, id, data.status, userId);
+    }
+    const dealPatch: Prisma.DealUncheckedUpdateManyInput = {};
+    if (data.assignedToId !== undefined && data.assignedToId !== existing.assignedToId) {
+      dealPatch.assignedToId = data.assignedToId;
+    }
+    if (data.estimatedDealValue != null) {
+      dealPatch.expectedRevenue = data.estimatedDealValue;
+    }
+    if (Object.keys(dealPatch).length > 0) {
+      await tx.deal.updateMany({
+        where: { leadId: id, deletedAt: null, closedAt: null },
+        data: { ...dealPatch, updatedById: userId },
+      });
+    }
+
     return updated;
+  });
+
+  void notifyAssignment({
+    assigneeId: lead.assignedToId,
+    previousAssigneeId: existing.assignedToId,
+    actorId: userId,
+    entity: "lead",
+    name: lead.company ? `${lead.name} (${lead.company})` : lead.name,
+    link: `/leads/${lead.id}`,
   });
 
   return lead;
@@ -574,7 +618,27 @@ export async function bulkUpdateLeads(
         metadata: input.data,
       })),
     });
+
+    for (const leadId of ids) {
+      if (data.status) await syncLeadDeals(tx, leadId, data.status, userId);
+    }
+    if (data.assignedToId !== undefined) {
+      await tx.deal.updateMany({
+        where: { leadId: { in: ids }, deletedAt: null, closedAt: null },
+        data: { assignedToId: data.assignedToId, updatedById: userId },
+      });
+    }
   });
+
+  if (data.assignedToId) {
+    void notifyAssignment({
+      assigneeId: data.assignedToId,
+      actorId: userId,
+      entity: "lead",
+      name: ids.length === 1 ? "1 lead" : `${ids.length} leads`,
+      link: "/leads",
+    });
+  }
 
   return { updatedCount: ids.length, ids };
 }
@@ -616,23 +680,58 @@ export async function createLeadActivity(
 ) {
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, deletedAt: null },
-    select: { id: true, assignedToId: true, createdById: true },
+    select: { id: true, assignedToId: true, createdById: true, customerId: true },
   });
   if (!lead) throw notFound("Lead not found");
   assertMine(lead, scope, [...LEAD_OWNER_KEYS], "You can only access your own leads");
 
-  return prisma.leadActivity.create({
-    data: {
-      leadId,
-      type: input.type,
-      title: input.title,
-      description: input.description,
-      metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
-      userId,
-    },
-    include: {
-      user: { select: { id: true, name: true, email: true, image: true } },
-    },
+  const meta = (input.metadata ?? {}) as {
+    nextAction?: string | null;
+    dueAt?: string | null;
+    followUpBy?: "US" | "THEM" | null;
+    talkedAt?: string | null;
+  };
+  const isTalk = (TALK_ACTIVITY_TYPES as readonly string[]).includes(input.type);
+
+  return prisma.$transaction(async (tx) => {
+    const activity = await tx.leadActivity.create({
+      data: {
+        leadId,
+        type: input.type,
+        title: input.title,
+        description: input.description,
+        metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+        userId,
+      },
+      include: {
+        user: { select: { id: true, name: true, email: true, image: true } },
+      },
+    });
+
+    if (isTalk) {
+      const talkedAt = meta.talkedAt ? new Date(meta.talkedAt) : activity.createdAt;
+      await recordLastContact(
+        tx,
+        { leadId, customerId: lead.customerId },
+        {
+          at: Number.isNaN(talkedAt.getTime()) ? activity.createdAt : talkedAt,
+          type: input.type,
+          summary: input.description || input.title,
+        },
+      );
+    }
+
+    const dueAt = meta.dueAt ? new Date(meta.dueAt) : null;
+    if (dueAt && !Number.isNaN(dueAt.getTime())) {
+      await setFollowUp(
+        tx,
+        { leadId },
+        { at: dueAt, note: meta.nextAction, by: meta.followUpBy ?? "US" },
+        userId,
+      );
+    }
+
+    return activity;
   });
 }
 
@@ -712,6 +811,12 @@ export async function convertLeadToCustomer(
         billingPinCode: lead.pinCode,
         notes: options.notes ?? lead.notes,
         assignedToId: lead.assignedToId,
+        lastContactAt: lead.lastContactAt,
+        lastContactType: lead.lastContactType,
+        lastContactSummary: lead.lastContactSummary,
+        nextFollowUpAt: lead.nextFollowUpAt,
+        nextFollowUpNote: lead.nextFollowUpNote,
+        nextFollowUpBy: lead.nextFollowUpBy,
         createdById: userId,
         updatedById: userId,
       },
@@ -747,6 +852,8 @@ export async function convertLeadToCustomer(
       where: { leadId, deletedAt: null },
       data: { customerId: customer.id, updatedById: userId },
     });
+    await ensureDealForLead(tx, { ...lead, customerId: customer.id, status: "WON" }, userId);
+    await syncLeadDeals(tx, leadId, "WON", userId);
 
     await tx.task.updateMany({
       where: { leadId, deletedAt: null },

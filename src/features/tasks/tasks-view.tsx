@@ -288,10 +288,20 @@ export function TasksView() {
   }
 
   React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("new") === "1") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("new") === "1") {
       setEditing(null);
       setDialogOpen(true);
       window.history.replaceState(null, "", window.location.pathname);
+    }
+    const id = params.get("id");
+    if (id) {
+      window.history.replaceState(null, "", window.location.pathname);
+      apiFetch<Task>(`/api/tasks/${id}`)
+        .then((res) => {
+          if (res.data) void openEdit(res.data);
+        })
+        .catch(() => toast.error("That task is no longer available"));
     }
   }, []);
 

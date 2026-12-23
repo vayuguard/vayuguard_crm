@@ -205,6 +205,15 @@ model Lead {
   assignedTo          User?      @relation("LeadAssignee", fields: [assignedToId], references: [id])
   customerId          String?
   customer            Customer?  @relation(fields: [customerId], references: [id])
+  /// Latest logged conversation (denormalised for list views)
+  lastContactAt       DateTime?
+  lastContactType     String?
+  lastContactSummary  String?    @db.Text
+  /// Planned next touch-point; mirrored by an open FOLLOW_UP task
+  nextFollowUpAt      DateTime?
+  nextFollowUpNote    String?
+  /// "US" = we reach out, "THEM" = they will reach us
+  nextFollowUpBy      String?
   createdById         String?
   createdBy           User?      @relation("LeadCreatedBy", fields: [createdById], references: [id])
   updatedById         String?
@@ -229,6 +238,7 @@ model Lead {
   @@index([createdAt])
   @@index([email])
   @@index([company])
+  @@index([nextFollowUpAt])
 }
 
 model Tag {
@@ -321,6 +331,12 @@ model Customer {
   shippingCountry String?  @default("India")
   shippingPinCode String?
   notes          String?   @db.Text
+  lastContactAt      DateTime?
+  lastContactType    String?
+  lastContactSummary String?   @db.Text
+  nextFollowUpAt     DateTime?
+  nextFollowUpNote   String?
+  nextFollowUpBy     String?
   assignedToId   String?
   assignedTo     User?     @relation("CustomerAssignee", fields: [assignedToId], references: [id])
   createdById    String?
@@ -348,6 +364,7 @@ model Customer {
   @@index([gstNumber])
   @@index([deletedAt])
   @@index([name])
+  @@index([nextFollowUpAt])
 }
 
 model Contact {
@@ -537,6 +554,10 @@ model Task {
   priority     Priority   @default(MEDIUM)
   dueAt        DateTime?
   completedAt  DateTime?
+  /// Set once the "due soon" alert was sent; reset when dueAt changes
+  dueAlertedAt     DateTime?
+  /// Set once the overdue escalation was sent; reset when dueAt changes
+  overdueAlertedAt DateTime?
   assignedToId String?
   assignedTo   User?      @relation("TaskAssignee", fields: [assignedToId], references: [id])
   leadId       String?
@@ -877,6 +898,8 @@ model SupportTicket {
   department     String?
   status         TicketStatus @default(OPEN)
   slaDueAt       DateTime?
+  /// Set once the SLA-breach alert was sent; reset when slaDueAt changes
+  slaAlertedAt   DateTime?
   customerId     String?
   customer       Customer?    @relation(fields: [customerId], references: [id])
   assignedToId   String?
@@ -1113,6 +1136,8 @@ enum NotificationType {
   DEAL_UPDATE
   MENTION
   SYSTEM
+  ASSIGNMENT
+  OVERDUE
 }
 
 model Notification {

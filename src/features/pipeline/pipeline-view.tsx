@@ -19,7 +19,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Plus } from "lucide-react";
+import Link from "next/link";
+import { Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, unwrapList } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/utils";
@@ -70,7 +71,8 @@ type Deal = {
   stage?: PipelineStage | string | null;
   stageId?: string;
   pipelineId?: string;
-  customer?: { name?: string } | null;
+  customer?: { id?: string; name?: string } | null;
+  lead?: { id?: string; name?: string } | null;
   assignedTo?: { name?: string | null; email?: string | null } | null;
   probability?: number | null;
 };
@@ -111,7 +113,7 @@ export function PipelineView() {
     queryKey: ["deals", activePipeline?.id],
     enabled: !!activePipeline?.id,
     queryFn: async () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ view: "board" });
       if (activePipeline?.id) params.set("pipelineId", activePipeline.id);
       const res = await apiFetch<unknown>(`/api/deals?${params}`);
       return unwrapList<Deal>(res.data);
@@ -165,6 +167,26 @@ export function PipelineView() {
       setStageId("");
       setCustomerId("");
       queryClient.invalidateQueries({ queryKey: ["deals"] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: async () =>
+      apiFetch<{ leadDeals: number; customerDeals: number; contactsStamped: number }>(
+        activePipeline?.id
+          ? `/api/sync?pipelineId=${activePipeline.id}`
+          : "/api/sync",
+        { method: "POST" },
+      ),
+    onSuccess: (res) => {
+      const r = res.data;
+      const added = (r?.leadDeals ?? 0) + (r?.customerDeals ?? 0);
+      toast.success(
+        added
+          ? `Added ${r?.leadDeals ?? 0} deals from leads and ${r?.customerDeals ?? 0} from customers`
+          : "Everything is already in sync",
+      );
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -371,6 +393,19 @@ export function PipelineView() {
             New deal
           </Button>
         ) : null}
+        {can("deals:write") ? (
+          <Button
+            variant="outline"
+            disabled={syncMutation.isPending}
+            onClick={() => syncMutation.mutate()}
+            title="Create missing deals for existing leads and customers"
+          >
+            <RefreshCw
+              className={`size-4 ${syncMutation.isPending ? "animate-spin" : ""}`}
+            />
+            Sync leads & customers
+          </Button>
+        ) : null}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -443,12 +478,15 @@ export function PipelineView() {
       {!deals.length && !dealsQuery.isError ? (
         <EmptyState
           title="No deals yet"
-          description="Press “New deal” to add a possible sale. Then drag its card to the next column as the customer moves forward."
+          description="New leads and customers now appear here automatically. Press “Sync leads & customers” once to bring in the ones you already have, then drag cards forward as each sale progresses."
           action={
             can("deals:write") ? (
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="size-4" />
-                New deal
+              <Button
+                disabled={syncMutation.isPending}
+                onClick={() => syncMutation.mutate()}
+              >
+                <RefreshCw className="size-4" />
+                Sync leads & customers
               </Button>
             ) : undefined
           }
@@ -617,9 +655,27 @@ function DealCard({ deal, dragging }: { deal: Deal; dragging?: boolean }) {
     >
       <CardContent className="space-y-1 p-2.5">
         <p className="text-sm leading-snug font-medium">{deal.title}</p>
-        <p className="text-xs text-muted-foreground">
-          {deal.customer?.name ?? "No customer"}
-        </p>
+        <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+          {deal.customer?.id ? (
+            <Link
+              href={`/customers/${deal.customer.id}`}
+              className="hover:text-primary hover:underline"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {deal.customer.name}
+            </Link>
+          ) : null}
+          {deal.lead?.id ? (
+            <Link
+              href={`/leads/${deal.lead.id}`}
+              className="hover:text-primary hover:underline"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              Lead: {deal.lead.name}
+            </Link>
+          ) : null}
+          {!deal.customer?.id && !deal.lead?.id ? <span>No customer</span> : null}
+        </div>
         <p className="text-xs font-semibold text-primary">
           {formatCurrency(deal.expectedRevenue ?? deal.value)}
         </p>

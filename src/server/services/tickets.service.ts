@@ -1,4 +1,9 @@
-import { type Prisma, TicketStatus } from "@prisma/client";
+import { NotificationType, type Prisma, TicketStatus } from "@prisma/client";
+import { recordLastContact } from "@/server/services/sync.service";
+import {
+  createNotification,
+  notifyAssignment,
+} from "@/server/services/notifications.service";
 import { prisma } from "@/server/db/client";
 import { notFound } from "@/server/api/errors";
 import type { PaginationInput } from "@/server/api/pagination";
@@ -115,9 +120,37 @@ export async function getTicketById(id: string, scope?: TeamRecordScope) {
   return ticket;
 }
 
+function ticketLink(id: string) {
+  return `/support?id=${id}`;
+}
+
+/** Notify everyone on the ticket except the person who acted. */
+async function notifyTicketPeople(
+  ticket: { id: string; ticketNumber: string; assignedToId: string | null; createdById: string | null },
+  actorId: string,
+  title: string,
+  body?: string | null,
+) {
+  const recipients = new Set(
+    [ticket.assignedToId, ticket.createdById].filter(
+      (id): id is string => !!id && id !== actorId,
+    ),
+  );
+  for (const userId of recipients) {
+    await createNotification({
+      userId,
+      type: NotificationType.SYSTEM,
+      title,
+      body: body?.slice(0, 200) ?? null,
+      link: ticketLink(ticket.id),
+      metadata: { ticketId: ticket.id },
+    }).catch(() => undefined);
+  }
+}
+
 export async function createTicket(input: CreateTicketInput, userId: string) {
   const ticketNumber = await nextTicketNumber();
-  return prisma.supportTicket.create({
+  const ticket = await prisma.supportTicket.create({
     data: {
       ticketNumber,
       subject: input.subject,
@@ -134,6 +167,15 @@ export async function createTicket(input: CreateTicketInput, userId: string) {
     },
     include: ticketInclude,
   });
+  void notifyAssignment({
+    assigneeId: ticket.assignedToId,
+    actorId: userId,
+    entity: "ticket",
+    name: `${ticket.ticketNumber} · ${ticket.subject}`,
+    link: ticketLink(ticket.id),
+    extra: ticket.customer?.name ?? null,
+  });
+  return ticket;
 }
 
 export async function updateTicket(
@@ -157,10 +199,15 @@ export async function updateTicket(
     input.status === TicketStatus.RESOLVED ||
     input.status === TicketStatus.CLOSED;
 
-  return prisma.supportTicket.update({
+  const slaChanged =
+    input.slaDueAt !== undefined &&
+    (input.slaDueAt?.getTime() ?? null) !== (existing.slaDueAt?.getTime() ?? null);
+
+  const ticket = await prisma.supportTicket.update({
     where: { id },
     data: {
       ...input,
+      ...(slaChanged ? { slaAlertedAt: null } : {}),
       resolvedAt: resolved
         ? existing.resolvedAt ?? new Date()
         : input.status
@@ -170,6 +217,25 @@ export async function updateTicket(
     },
     include: ticketInclude,
   });
+
+  void notifyAssignment({
+    assigneeId: ticket.assignedToId,
+    previousAssigneeId: existing.assignedToId,
+    actorId: userId,
+    entity: "ticket",
+    name: `${ticket.ticketNumber} · ${ticket.subject}`,
+    link: ticketLink(ticket.id),
+    extra: ticket.customer?.name ?? null,
+  });
+  if (input.status && input.status !== existing.status) {
+    void notifyTicketPeople(
+      { ...ticket, createdById: existing.createdById },
+      userId,
+      `Ticket ${ticket.ticketNumber} is now ${input.status.replace(/_/g, " ").toLowerCase()}`,
+      ticket.subject,
+    );
+  }
+  return ticket;
 }
 
 export async function deleteTicket(
@@ -269,8 +335,28 @@ export async function createTicketMessage(
       });
     }
 
+    // A customer-visible reply is a conversation with the customer.
+    if (!created.isInternal && ticket.customerId) {
+      await recordLastContact(
+        tx,
+        { customerId: ticket.customerId },
+        {
+          at: created.createdAt,
+          type: "TICKET",
+          summary: `${ticket.ticketNumber}: ${input.body}`,
+        },
+      );
+    }
+
     return created;
   });
+
+  void notifyTicketPeople(
+    ticket,
+    userId,
+    `New ${message.isInternal ? "internal note" : "reply"} on ${ticket.ticketNumber}`,
+    input.body,
+  );
 
   return message;
 }

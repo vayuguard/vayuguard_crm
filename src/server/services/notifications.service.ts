@@ -58,6 +58,56 @@ export async function createNotification(input: CreateNotificationInput) {
   return notification;
 }
 
+const ALERT_TIME_ZONE = process.env.APP_TIMEZONE || "Asia/Kolkata";
+
+/** Server-side date text for alert bodies (server clock is usually UTC). */
+export function formatAlertDate(date: Date) {
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: ALERT_TIME_ZONE,
+  }).format(date);
+}
+
+/**
+ * Tell a user something was handed to them. Skips self-assignment and
+ * unchanged assignees; never throws so CRM writes are not blocked.
+ */
+export async function notifyAssignment(input: {
+  assigneeId: string | null | undefined;
+  previousAssigneeId?: string | null;
+  actorId: string;
+  entity: "lead" | "customer" | "deal" | "task" | "ticket";
+  name: string;
+  link: string;
+  extra?: string | null;
+}) {
+  const { assigneeId, actorId } = input;
+  if (!assigneeId || assigneeId === actorId) return;
+  if (input.previousAssigneeId !== undefined && input.previousAssigneeId === assigneeId) {
+    return;
+  }
+  try {
+    const actor = await prisma.user.findUnique({
+      where: { id: actorId },
+      select: { name: true, email: true },
+    });
+    const who = actor?.name?.trim() || actor?.email || "Someone";
+    await createNotification({
+      userId: assigneeId,
+      type: NotificationType.ASSIGNMENT,
+      title: `New ${input.entity} for you: ${input.name}`,
+      body: [`Assigned by ${who}`, input.extra].filter(Boolean).join(" · "),
+      link: input.link,
+      metadata: { entity: input.entity, actorId },
+    });
+  } catch {
+    /* notification failures must not break the main action */
+  }
+}
+
 export async function listNotifications(
   userId: string,
   pagination: PaginationInput,

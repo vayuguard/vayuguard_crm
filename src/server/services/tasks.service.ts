@@ -14,6 +14,11 @@ import {
   optionalCuid,
   optionalDate,
 } from "@/lib/validators/common";
+import { clearFollowUpForTask } from "@/server/services/sync.service";
+import {
+  formatAlertDate,
+  notifyAssignment,
+} from "@/server/services/notifications.service";
 
 const TASK_OWNER_KEYS = ["assignedToId", "createdById"] as const;
 
@@ -232,6 +237,16 @@ export async function createTask(input: CreateTaskInput, userId: string) {
       where: { id: task.id },
       include: taskInclude,
     });
+  }).then((task) => {
+    void notifyAssignment({
+      assigneeId: task.assignedToId,
+      actorId: userId,
+      entity: "task",
+      name: task.title,
+      link: `/tasks?id=${task.id}`,
+      extra: task.dueAt ? `Due ${formatAlertDate(task.dueAt)}` : null,
+    });
+    return task;
   });
 }
 
@@ -313,10 +328,30 @@ export async function updateTask(
       });
     }
 
+    const dueChanged =
+      data.dueAt !== undefined &&
+      (data.dueAt?.getTime() ?? null) !== (existing.dueAt?.getTime() ?? null);
+    const closing =
+      (nextStatus === TaskStatus.DONE || nextStatus === TaskStatus.CANCELLED) &&
+      existing.status !== nextStatus;
+
+    if (closing) {
+      await clearFollowUpForTask(tx, existing);
+    } else if (dueChanged && existing.type === TaskType.FOLLOW_UP && data.dueAt) {
+      const patch = { nextFollowUpAt: data.dueAt };
+      if (existing.leadId) {
+        await tx.lead.updateMany({ where: { id: existing.leadId }, data: patch });
+      }
+      if (existing.customerId) {
+        await tx.customer.updateMany({ where: { id: existing.customerId }, data: patch });
+      }
+    }
+
     return tx.task.update({
       where: { id },
       data: {
         ...data,
+        ...(dueChanged ? { dueAlertedAt: null, overdueAlertedAt: null } : {}),
         completedAt:
           nextStatus === TaskStatus.DONE
             ? existing.completedAt ?? new Date()
@@ -327,6 +362,17 @@ export async function updateTask(
       },
       include: taskInclude,
     });
+  }).then((task) => {
+    void notifyAssignment({
+      assigneeId: task.assignedToId,
+      previousAssigneeId: existing.assignedToId,
+      actorId: userId,
+      entity: "task",
+      name: task.title,
+      link: `/tasks?id=${task.id}`,
+      extra: task.dueAt ? `Due ${formatAlertDate(task.dueAt)}` : null,
+    });
+    return task;
   });
 }
 
